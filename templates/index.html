@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PCA Eigenfaces — Facial Recognition</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>PCA Eigenfaces</h1>
+        <p class="subtitle">From-Scratch Facial Recognition Capstone Project</p>
+      </div>
+      <div id="status-pill" class="pill pill-muted">Checking model...</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="not-ready-banner" class="banner banner-warn hidden"></div>
+    <div id="demo-banner" class="banner banner-info hidden">
+      Running on <strong>synthetic demo faces</strong> (offline quick-start mode). To train on the real AT&amp;T / ORL benchmark, run <code>python train.py --download</code>.
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="recognize" role="tab" aria-selected="true">Recognize Face</button>
+      <button class="tab" data-tab="enroll" role="tab" aria-selected="false">Enroll New Person</button>
+      <button class="tab" data-tab="insights" role="tab" aria-selected="false">Model Insights &amp; Charts</button>
+    </nav>
+
+    <!-- TAB 1: RECOGNIZE -->
+    <section id="tab-recognize" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Input Image</h2>
+          <p class="hint">Upload a photo (<code>.pgm</code>, <code>.png</code>, <code>.jpg</code>) or capture from your webcam.</p>
+
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="predict-file" accept="image/*" hidden>
+            <img id="predict-preview" class="preview-img hidden" alt="Selected input preview">
+            <div id="dropzone-text">
+              <p class="dz-title">Click to choose an image</p>
+              <p class="hint">or drag &amp; drop here</p>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" id="cam-toggle-predict">Use Webcam</button>
+            <button type="button" class="btn btn-secondary hidden" id="cam-snap-predict">Capture Snapshot</button>
+          </div>
+          <video id="cam-video-predict" class="webcam-video hidden" autoplay playsinline></video>
+
+          <div class="options-grid">
+            <label class="checkbox-row">
+              <input type="checkbox" id="predict-detect" checked>
+              <span>Auto-detect &amp; crop face (Haar Cascade)</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="predict-equalize">
+              <span>CLAHE lighting normalization</span>
+            </label>
+            <label class="input-row">
+              <span>Unknown threshold override (optional)</span>
+              <input type="number" step="any" min="0.0001" id="predict-threshold" placeholder="Use calibrated threshold">
+            </label>
+          </div>
+
+          <button type="button" class="btn btn-primary full-width" id="btn-recognize">Recognize Face</button>
+          <p id="predict-error" class="error-text hidden"></p>
+        </div>
+
+        <div class="card">
+          <h2>Recognition Result</h2>
+          <div id="result-empty" class="empty-state">
+            Upload or snap a face photo and click <strong>Recognize Face</strong> to inspect the Eigenfaces projection, match, and reconstruction.
+          </div>
+
+          <div id="result-content" class="hidden">
+            <div class="result-header">
+              <div>
+                <div class="result-label" id="res-label">—</div>
+                <div class="hint" id="res-meta">—</div>
+              </div>
+              <span id="res-badge" class="pill">—</span>
+            </div>
+
+            <div class="meter-wrap">
+              <div class="meter-label">
+                <span>Similarity Score <small>(heuristic, not calibrated probability)</small></span>
+                <strong id="res-confidence">0%</strong>
+              </div>
+              <div class="meter"><div id="res-meter-fill" class="meter-fill"></div></div>
+            </div>
+
+            <div class="stat-mini-grid">
+              <div class="stat-mini"><span>Distance</span><strong id="res-distance">—</strong></div>
+              <div class="stat-mini"><span>Threshold</span><strong id="res-threshold">—</strong></div>
+              <div class="stat-mini"><span>Recon. Error</span><strong id="res-recon">—</strong></div>
+              <div class="stat-mini"><span>Face Box</span><strong id="res-detected">—</strong></div>
+            </div>
+
+            <div class="compare-grid">
+              <figure>
+                <img id="res-img-annotated" alt="Annotated input">
+                <figcaption>Query Image</figcaption>
+              </figure>
+              <figure>
+                <img id="res-img-prep" alt="Cropped grayscale input">
+                <figcaption>92×112 Input</figcaption>
+              </figure>
+              <figure>
+                <img id="res-img-recon" alt="PCA reconstruction">
+                <figcaption>PCA Reconstruction</figcaption>
+              </figure>
+              <figure>
+                <img id="res-img-ref" alt="Reference match thumbnail">
+                <figcaption id="res-ref-caption">Closest Match</figcaption>
+              </figure>
+            </div>
+
+            <h3>Top Candidates</h3>
+            <ul id="res-top-matches" class="candidate-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ENROLL -->
+    <section id="tab-enroll" class="panel">
+      <div class="card max-narrow">
+        <h2>Enroll a New Person</h2>
+        <p class="hint">
+          Add 2–5 clear photos (different slight angles or expressions) to project a new identity into the existing Eigenface gallery without full retraining.
+        </p>
+
+        <label class="input-row">
+          <span>Subject Name / ID</span>
+          <input type="text" id="enroll-label" placeholder="e.g. alice or s41" maxlength="40">
+        </label>
+
+        <label class="input-row">
+          <span>Select Image Files (multiple allowed)</span>
+          <input type="file" id="enroll-files" accept="image/*" multiple>
+        </label>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="cam-toggle-enroll">Use Webcam</button>
+          <button type="button" class="btn btn-secondary hidden" id="cam-snap-enroll">Add Webcam Photo</button>
+          <button type="button" class="btn btn-secondary hidden" id="enroll-clear">Clear Queue</button>
+        </div>
+        <video id="cam-video-enroll" class="webcam-video hidden" autoplay playsinline></video>
+        <p class="hint" id="enroll-queue-info">0 images queued.</p>
+
+        <div class="options-grid">
+          <label class="checkbox-row">
+            <input type="checkbox" id="enroll-detect" checked>
+            <span>Auto-detect &amp; crop faces (Haar Cascade)</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="enroll-equalize">
+            <span>CLAHE lighting normalization</span>
+          </label>
+        </div>
+
+        <button type="button" class="btn btn-primary full-width" id="btn-enroll">Enroll Into Model</button>
+        <p id="enroll-error" class="error-text hidden"></p>
+        <p id="enroll-success" class="success-text hidden"></p>
+      </div>
+    </section>
+
+    <!-- TAB 3: INSIGHTS -->
+    <section id="tab-insights" class="panel">
+      <div class="kpi-grid" id="kpi-grid"></div>
+
+      <div class="card section-gap">
+        <h2>Mean Face &amp; Top Eigenfaces</h2>
+        <p class="hint">Principal components learned from scratch using snapshot PCA (<code>L = A Aᵀ</code> with <code>np.linalg.eigh</code>).</p>
+        <div id="eigenfaces-grid" class="eigen-grid"></div>
+      </div>
+
+      <div class="card section-gap">
+        <h2>Evaluation Charts</h2>
+        <div id="plots-grid" class="plots-grid"></div>
+      </div>
+
+      <div class="card section-gap">
+        <h2>Enrolled Subjects</h2>
+        <div id="subjects-grid" class="subjects-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>Facial Recognition using PCA (Eigenfaces) — Built with NumPy, OpenCV, Matplotlib &amp; Flask</p>
+  </footer>
+
+  <canvas id="snapshot-canvas" class="hidden"></canvas>
+
+  <script>
+    const state = {
+      predictBlob: null,
+      enrollQueue: [],
+      streams: { predict: null, enroll: null },
+      insightsLoaded: false,
+      status: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showText(el, msg) {
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    function hideEl(el) {
+      el.classList.add("hidden");
+    }
+
+    function stopCamera(kind) {
+      if (state.streams[kind]) {
+        state.streams[kind].getTracks().forEach((t) => t.stop());
+        state.streams[kind] = null;
+      }
+      $(`cam-video-${kind}`).classList.add("hidden");
+      $(`cam-snap-${kind}`).classList.add("hidden");
+      $(`cam-toggle-${kind}`).textContent = "Use Webcam";
+    }
+
+    async function toggleCamera(kind) {
+      if (state.streams[kind]) {
+        stopCamera(kind);
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+        state.streams[kind] = stream;
+        const video = $(`cam-video-${kind}`);
+        video.srcObject = stream;
+        video.classList.remove("hidden");
+        $(`cam-snap-${kind}`).classList.remove("hidden");
+        $(`cam-toggle-${kind}`).textContent = "Stop Webcam";
+      } catch (err) {
+        const errBox = kind === "predict" ? $("predict-error") : $("enroll-error");
+        showText(errBox, `Webcam unavailable: ${err.message}`);
+      }
+    }
+
+    function captureVideoBlob(kind) {
+      return new Promise((resolve) => {
+        const video = $(`cam-video-${kind}`);
+        const canvas = $("snapshot-canvas");
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => resolve(blob), "image/png");
+      });
+    }
+
+    // Tabs
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab").forEach((b) => {
+          const active = b.dataset.tab === target;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-selected", String(active));
+        });
+        document.querySelectorAll(".panel").forEach((p) => {
+          p.classList.toggle("active", p.id === `tab-${target}`);
+        });
+        if (target === "insights" && !state.insightsLoaded && state.status?.ready) {
+          loadInsights();
+        }
+      });
+    });
+
+    // Dropzone & file preview
+    const dropzone = $("dropzone");
+    const predictFile = $("predict-file");
+    const previewImg = $("predict-preview");
+    const dzText = $("dropzone-text");
+
+    function setPredictFile(blob) {
+      state.predictBlob = blob;
+      const url = URL.createObjectURL(blob);
+      previewImg.src = url;
+      previewImg.classList.remove("hidden");
+      dzText.classList.add("hidden");
+      hideEl($("predict-error"));
+    }
+
+    dropzone.addEventListener("click", () => predictFile.click());
+    predictFile.addEventListener("change", (e) => {
+      if (e.target.files[0]) setPredictFile(e.target.files[0]);
+    });
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files[0]) setPredictFile(e.dataTransfer.files[0]);
+    });
+
+    $("cam-toggle-predict").addEventListener("click", () => toggleCamera("predict"));
+    $("cam-snap-predict").addEventListener("click", async () => {
+      const blob = await captureVideoBlob("predict");
+      if (blob) setPredictFile(new File([blob], "webcam.png", { type: "image/png" }));
+    });
+
+    // Predict
+    $("btn-recognize").addEventListener("click", async () => {
+      hideEl($("predict-error"));
+      if (!state.predictBlob) {
+        showText($("predict-error"), "Please choose or capture an image first.");
+        return;
+      }
+
+      const form = new FormData();
+      form.append("image", state.predictBlob, state.predictBlob.name || "query.png");
+      form.append("detect", String($("predict-detect").checked));
+      form.append("equalize", String($("predict-equalize").checked));
+      const thresh = $("predict-threshold").value.trim();
+      if (thresh) form.append("threshold", thresh);
+
+      const btn = $("btn-recognize");
+      btn.disabled = true;
+      btn.textContent = "Analyzing...";
+      try {
+        const res = await fetch("/api/predict", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) {
+          showText($("predict-error"), data.error || "Prediction failed.");
+          return;
+        }
+        renderPrediction(data);
+      } catch (err) {
+        showText($("predict-error"), `Request failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Recognize Face";
+      }
+    });
+
+    function renderPrediction(data) {
+      hideEl($("result-empty"));
+      $("result-content").classList.remove("hidden");
+
+      $("res-label").textContent = data.label;
+      $("res-meta").textContent = data.is_unknown
+        ? `Closest enrolled face: ${data.raw_match} (rejected: ${data.reason.replaceAll("_", " ")})`
+        : `Matched using ${data.metric} distance in eigenface space`;
+
+      const badge = $("res-badge");
+      badge.textContent = data.is_unknown ? "UNKNOWN" : "MATCHED";
+      badge.className = `pill ${data.is_unknown ? "pill-danger" : "pill-success"}`;
+
+      const pct = Math.max(0, Math.min(100, Number(data.confidence)));
+      $("res-confidence").textContent = `${pct.toFixed(1)}%`;
+      const fill = $("res-meter-fill");
+      fill.style.width = `${pct}%`;
+      fill.className = `meter-fill ${data.is_unknown ? "fill-danger" : "fill-success"}`;
+
+      $("res-distance").textContent = Number(data.distance).toFixed(3);
+      $("res-threshold").textContent = data.threshold !== null ? Number(data.threshold).toFixed(3) : "None";
+      $("res-recon").textContent = Number(data.reconstruction_error).toFixed(1);
+      $("res-detected").textContent = data.face_detected ? "Detected" : "Full Image";
+
+      $("res-img-annotated").src = data.annotated_image;
+      $("res-img-prep").src = data.preprocessed_image;
+      $("res-img-recon").src = data.reconstructed_image;
+      if (data.reference_image) {
+        $("res-img-ref").src = data.reference_image;
+        $("res-ref-caption").textContent = `Ref: ${data.raw_match}`;
+      }
+
+      const list = $("res-top-matches");
+      list.innerHTML = "";
+      (data.top_matches || []).forEach((m) => {
+        const li = document.createElement("li");
+        const nameSpan = document.createElement("strong");
+        nameSpan.textContent = m.label;
+        const statSpan = document.createElement("span");
+        statSpan.textContent = `d = ${Number(m.distance).toFixed(3)} · ${Number(m.confidence).toFixed(1)}%`;
+        li.appendChild(nameSpan);
+        li.appendChild(statSpan);
+        list.appendChild(li);
+      });
+    }
+
+    // Enroll
+    function updateEnrollQueueText() {
+      const fileCount = $("enroll-files").files.length;
+      const total = fileCount + state.enrollQueue.length;
+      $("enroll-queue-info").textContent = `${total} image${total === 1 ? "" : "s"} queued (${fileCount} file(s), ${state.enrollQueue.length} webcam snapshot(s)).`;
+      $("enroll-clear").classList.toggle("hidden", state.enrollQueue.length === 0);
+    }
+
+    $("enroll-files").addEventListener("change", updateEnrollQueueText);
+    $("cam-toggle-enroll").addEventListener("click", () => toggleCamera("enroll"));
+    $("cam-snap-enroll").addEventListener("click", async () => {
+      const blob = await captureVideoBlob("enroll");
+      if (blob) {
+        state.enrollQueue.push(new File([blob], `cam_${Date.now()}.png`, { type: "image/png" }));
+        updateEnrollQueueText();
+      }
+    });
+    $("enroll-clear").addEventListener("click", () => {
+      state.enrollQueue = [];
+      updateEnrollQueueText();
+    });
+
+    $("btn-enroll").addEventListener("click", async () => {
+      hideEl($("enroll-error"));
+      hideEl($("enroll-success"));
+      const label = $("enroll-label").value.trim();
+      const files = Array.from($("enroll-files").files).concat(state.enrollQueue);
+      if (!label) {
+        showText($("enroll-error"), "Please enter a subject name or ID.");
+        return;
+      }
+      if (files.length === 0) {
+        showText($("enroll-error"), "Please select or capture at least one photo.");
+        return;
+      }
+
+      const form = new FormData();
+      form.append("label", label);
+      form.append("detect", String($("enroll-detect").checked));
+      form.append("equalize", String($("enroll-equalize").checked));
+      files.forEach((f) => form.append("images", f, f.name || "enroll.png"));
+
+      const btn = $("btn-enroll");
+      btn.disabled = true;
+      btn.textContent = "Enrolling...";
+      try {
+        const res = await fetch("/api/enroll", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) {
+          showText($("enroll-error"), data.error || "Enrollment failed.");
+          return;
+        }
+        showText(
+          $("enroll-success"),
+          `Enrolled ${data.added_images} image(s) for "${data.label}". Faces auto-detected: ${data.faces_detected}. Total subjects: ${data.total_subjects}.`
+        );
+        $("enroll-files").value = "";
+        state.enrollQueue = [];
+        updateEnrollQueueText();
+        state.insightsLoaded = false;
+        await loadStatus();
+      } catch (err) {
+        showText($("enroll-error"), `Request failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enroll Into Model";
+      }
+    });
+
+    // Status & Insights
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        state.status = data;
+        const pill = $("status-pill");
+        if (!data.ready) {
+          pill.textContent = "Model Not Trained";
+          pill.className = "pill pill-danger";
+          showText($("not-ready-banner"), data.message);
+          return;
+        }
+        hideEl($("not-ready-banner"));
+        pill.textContent = `Ready · ${data.n_subjects} Subjects · k=${data.n_components}`;
+        pill.className = "pill pill-success";
+        $("demo-banner").classList.toggle("hidden", data.dataset_type !== "synthetic_demo");
+        renderKPIs(data);
+        renderPlots(data.plots || []);
+      } catch (err) {
+        $("status-pill").textContent = "Server Error";
+      }
+    }
+
+    function addKPI(container, label, value) {
+      const card = document.createElement("div");
+      card.className = "kpi-card";
+      const lbl = document.createElement("div");
+      lbl.className = "kpi-label";
+      lbl.textContent = label;
+      const val = document.createElement("div");
+      val.className = "kpi-value";
+      val.textContent = value;
+      card.appendChild(lbl);
+      card.appendChild(val);
+      container.appendChild(card);
+    }
+
+    function renderKPIs(data) {
+      const grid = $("kpi-grid");
+      grid.innerHTML = "";
+      addKPI(grid, "Enrolled Subjects", String(data.n_subjects));
+      addKPI(grid, "Gallery Samples", String(data.n_samples));
+      addKPI(grid, "Eigenfaces (k)", String(data.n_components));
+      addKPI(grid, "Variance Captured", data.explained_variance_pct !== null ? `${data.explained_variance_pct}%` : "—");
+      addKPI(grid, "Distance Metric", data.metric);
+      addKPI(grid, "Unknown Threshold", data.distance_threshold !== null ? String(data.distance_threshold) : "Disabled");
+      if (data.summary?.test_metrics) {
+        addKPI(grid, "Test Accuracy", `${(data.summary.test_metrics.accuracy * 100).toFixed(2)}%`);
+        addKPI(grid, "Macro F1", data.summary.test_metrics.macro_f1.toFixed(4));
+      }
+      if (data.summary?.cross_validation?.mean_accuracy !== undefined) {
+        const cv = data.summary.cross_validation;
+        addKPI(grid, `${cv.n_splits}-Fold CV`, `${(cv.mean_accuracy * 100).toFixed(1)}% ± ${(cv.std_accuracy * 100).toFixed(1)}%`);
+      }
+    }
+
+    function renderPlots(plots) {
+      const grid = $("plots-grid");
+      grid.innerHTML = "";
+      if (plots.length === 0) {
+        const p = document.createElement("p");
+        p.className = "hint";
+        p.textContent = "Run `python train.py` to generate evaluation plots.";
+        grid.appendChild(p);
+        return;
+      }
+      plots.forEach((item) => {
+        const fig = document.createElement("figure");
+        fig.className = "plot-card";
+        const img = document.createElement("img");
+        img.src = item.url;
+        img.alt = item.title;
+        const cap = document.createElement("figcaption");
+        cap.textContent = item.title;
+        fig.appendChild(img);
+        fig.appendChild(cap);
+        grid.appendChild(fig);
+      });
+    }
+
+    async function loadInsights() {
+      const res = await fetch("/api/insights");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.insightsLoaded = true;
+
+      const eigGrid = $("eigenfaces-grid");
+      eigGrid.innerHTML = "";
+      const appendEigen = (src, title) => {
+        const fig = document.createElement("figure");
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = title;
+        const cap = document.createElement("figcaption");
+        cap.textContent = title;
+        fig.appendChild(img);
+        fig.appendChild(cap);
+        eigGrid.appendChild(fig);
+      };
+      appendEigen(data.mean_face, "Mean Face");
+      data.eigenfaces.forEach((ef) => appendEigen(ef.image, `EF ${ef.index} (${ef.variance_pct}%)`));
+
+      const subjGrid = $("subjects-grid");
+      subjGrid.innerHTML = "";
+      data.subjects.forEach((s) => {
+        const card = document.createElement("figure");
+        card.className = "subject-card";
+        if (s.image) {
+          const img = document.createElement("img");
+          img.src = s.image;
+          img.alt = s.label;
+          card.appendChild(img);
+        }
+        const cap = document.createElement("figcaption");
+        cap.textContent = `${s.label} (${s.samples})`;
+        card.appendChild(cap);
+        subjGrid.appendChild(card);
+      });
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>
