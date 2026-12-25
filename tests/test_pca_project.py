@@ -255,6 +255,25 @@ def test_flask_web_app_routes(tmp_path: Path):
     assert client.get("/artifacts/../pca_face_model.npz").status_code == 404
     assert client.get("/artifacts/pca_face_model.npz").status_code == 404
 
+    # Oversized upload must return JSON 413 (never HTML <!doctype ...>)
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+    too_big = client.post(
+        "/api/predict",
+        data={"image": (io.BytesIO(b"0" * 2048), "big.jpg")},
+        content_type="multipart/form-data",
+    )
+    assert too_big.status_code == 413
+    assert too_big.is_json
+    assert "too large" in too_big.get_json()["error"].lower()
+
+
+def test_face_detector_16bit_image():
+    img_u16 = (np.linspace(0, 65535, 112 * 92, dtype=np.uint16)).reshape(112, 92)
+    detector = FaceDetector(image_shape=(112, 92))
+    out = detector.preprocess_array(img_u16, detect=True)
+    assert out.flattened.shape == (112 * 92,)
+    assert out.cropped_gray.dtype == np.uint8
+
 
 def test_stratified_kfold_balanced():
     y = np.repeat(["s1", "s2", "s3", "s4"], 10)

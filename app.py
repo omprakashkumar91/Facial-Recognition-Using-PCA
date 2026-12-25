@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 import cv2
 import numpy as np
 from flask import Flask, jsonify, render_template, request, send_from_directory
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from src.face_detector import FaceDetector
 from src.pca_model import PCAFaceRecognizer
@@ -41,7 +42,26 @@ def create_app(
 ) -> Flask:
     """Application factory so tests can inject temporary model paths cleanly."""
     app = Flask(__name__, template_folder="templates", static_folder="static")
-    app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8 MB upload limit
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # 32 MB upload limit (handles phone photos & batch enroll)
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def handle_too_large(_exc):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Image upload is too large (max 32 MB). Please choose a smaller image."}), 413
+        return "Uploaded file is too large (max 32 MB).", 413
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(exc: HTTPException):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": exc.description or exc.name}), exc.code or 500
+        return exc
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_exception(exc: Exception):
+        if request.path.startswith("/api/"):
+            app.logger.exception("Unhandled API error on %s", request.path)
+            return jsonify({"error": f"Server error: {exc}"}), 500
+        raise exc
 
     active_artifacts = Path(artifacts_dir) if artifacts_dir is not None else ARTIFACTS_DIR
     active_model_path = Path(model_path) if model_path is not None else (
@@ -71,8 +91,19 @@ def create_app(
                 state["mtime"] = current_mtime
             return state["model"], state["detector"]  # type: ignore[return-value]
 
+    def downscale_preview(img: np.ndarray, max_dim: int = 960) -> np.ndarray:
+        h, w = img.shape[:2]
+        largest = max(h, w)
+        if largest <= max_dim:
+            return img
+        scale = max_dim / float(largest)
+        return cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
     def encode_png_data_url(img: np.ndarray) -> str:
-        ok, buf = cv2.imencode(".png", img)
+        arr = img
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        ok, buf = cv2.imencode(".png", arr)
         if not ok:
             raise ValueError("Failed to encode image preview.")
         b64 = base64.b64encode(buf.tobytes()).decode("ascii")
@@ -219,9 +250,12 @@ def create_app(
             tag = f"{res.label} ({res.confidence:.0f}%)"
             arr = np.frombuffer(raw_bytes, dtype=np.uint8)
             img_orig = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
+            if img_orig is None:
+                raise ValueError("Could not re-decode uploaded image for preview.")
             annotated = detector.preprocess_array(
                 img_orig, detect=detect, equalize=equalize, label_text=tag, is_unknown=res.is_unknown
             ).annotated_bgr
+            annotated = downscale_preview(annotated, max_dim=960)
 
             # PCA reconstruction preview
             recon = np.clip(model.reconstruct(prep.flattened), 0, 255).astype(np.uint8).reshape(model.image_shape)

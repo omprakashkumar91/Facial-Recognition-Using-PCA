@@ -217,6 +217,15 @@
       el.classList.add("hidden");
     }
 
+    async function parseApiResponse(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (_err) {
+        return { error: `Server returned an unexpected response (HTTP ${res.status}).` };
+      }
+    }
+
     function stopCamera(kind) {
       if (state.streams[kind]) {
         state.streams[kind].getTracks().forEach((t) => t.stop());
@@ -332,7 +341,7 @@
       btn.textContent = "Analyzing...";
       try {
         const res = await fetch("/api/predict", { method: "POST", body: form });
-        const data = await res.json();
+        const data = await parseApiResponse(res);
         if (!res.ok) {
           showText($("predict-error"), data.error || "Prediction failed.");
           return;
@@ -439,7 +448,7 @@
       btn.textContent = "Enrolling...";
       try {
         const res = await fetch("/api/enroll", { method: "POST", body: form });
-        const data = await res.json();
+        const data = await parseApiResponse(res);
         if (!res.ok) {
           showText($("enroll-error"), data.error || "Enrollment failed.");
           return;

@@ -68,6 +68,14 @@ class FaceDetector:
         if img_bgr_or_gray is None or img_bgr_or_gray.size == 0:
             raise ValueError("Input image is empty or invalid.")
 
+        # Normalize non-uint8 images (e.g. 16-bit PNG/TIFF) safely to 8-bit
+        if img_bgr_or_gray.dtype != np.uint8:
+            max_val = float(np.max(img_bgr_or_gray))
+            if max_val > 255.0:
+                img_bgr_or_gray = (img_bgr_or_gray.astype(np.float32) * (255.0 / max_val)).astype(np.uint8)
+            else:
+                img_bgr_or_gray = np.clip(img_bgr_or_gray, 0, 255).astype(np.uint8)
+
         if img_bgr_or_gray.ndim == 2:
             gray = img_bgr_or_gray.copy()
             annotated = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
