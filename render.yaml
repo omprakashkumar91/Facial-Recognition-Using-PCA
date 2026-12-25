@@ -1,13 +1,13 @@
 services:
   - type: web
     name: pca-eigenfaces-app
-    runtime: python
+    runtime: docker
     plan: free
     healthCheckPath: /healthz
-    buildCommand: pip install -r requirements-deploy.txt && python train.py --download --metric cosine
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120
     envVars:
-      # Use Render's preinstalled default Python (avoids slow source compilation)
+      # Render injects PORT automatically; Dockerfile falls back to 7860 for other hosts
+      - key: PORT
+        value: "10000"
       # Set to "true" only if you want public visitors to enroll faces into the shared gallery
       - key: ALLOW_PUBLIC_ENROLL
         value: "false"
