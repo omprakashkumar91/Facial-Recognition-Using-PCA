@@ -7,8 +7,7 @@ services:
     buildCommand: pip install -r requirements-deploy.txt && python train.py --download --metric cosine
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.7"
+      # Use Render's preinstalled default Python (avoids slow source compilation)
       # Set to "true" only if you want public visitors to enroll faces into the shared gallery
       - key: ALLOW_PUBLIC_ENROLL
         value: "false"
