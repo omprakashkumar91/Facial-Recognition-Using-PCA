@@ -275,6 +275,20 @@ def test_face_detector_16bit_image():
     assert out.cropped_gray.dtype == np.uint8
 
 
+def test_public_deploy_health_and_enroll_guard(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ALLOW_PUBLIC_ENROLL", "false")
+    app = create_app(artifacts_dir=tmp_path)
+    client = app.test_client()
+
+    health = client.get("/healthz")
+    assert health.status_code == 200
+    assert health.get_json() == {"status": "ok"}
+
+    resp = client.post("/api/enroll", data={"label": "visitor"})
+    assert resp.status_code == 403
+    assert "disabled" in resp.get_json()["error"].lower()
+
+
 def test_stratified_kfold_balanced():
     y = np.repeat(["s1", "s2", "s3", "s4"], 10)
     splits = stratified_kfold_indices(y, n_splits=5, seed=0)

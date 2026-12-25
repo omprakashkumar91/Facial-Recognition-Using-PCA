@@ -172,6 +172,22 @@ The AT&T / ORL Database of Faces was collected at AT&T Laboratories Cambridge:
 
 ---
 
+## Deploy Publicly (Render / Docker)
+
+This repo includes ready-to-use deployment files:
+- `requirements-deploy.txt` — uses `opencv-python-headless<5.0.0` (avoids Linux `libGL.so.1` errors) and `gunicorn`
+- `render.yaml` — one-click Render Blueprint (`ALLOW_PUBLIC_ENROLL=false` by default for visitor privacy)
+- `Dockerfile` & `.dockerignore` — ready for Hugging Face Spaces (Docker), Railway, or Fly.io
+
+### Deploy on Render (Free Tier)
+1. Push this repo to GitHub (make sure `data/` and personal `artifacts/` stay excluded via `.gitignore`).
+2. Sign in at [render.com](https://render.com) → **New → Blueprint** (or **New → Web Service**).
+3. Connect your GitHub repository — Render reads `render.yaml`, installs `requirements-deploy.txt`, runs `python train.py --download --metric cosine` on a clean AT&T/ORL dataset, and starts `gunicorn` on HTTPS automatically (so browser webcams work!).
+
+> **Privacy note:** `ALLOW_PUBLIC_ENROLL` defaults to `true` locally and `false` in `render.yaml` / `Dockerfile` so random visitors cannot upload faces into a shared public gallery. Do not commit an `artifacts/pca_face_model.npz` file containing personal webcam photos to a public repo.
+
+---
+
 ## Uploading to GitHub
 
 ```bash

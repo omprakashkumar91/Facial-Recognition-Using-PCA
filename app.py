@@ -68,6 +68,7 @@ def create_app(
         active_artifacts / "pca_face_model.npz" if artifacts_dir is not None else MODEL_PATH
     )
     active_metrics_path = active_artifacts / "metrics_summary.json"
+    allow_enroll = os.environ.get("ALLOW_PUBLIC_ENROLL", "true").strip().lower() not in ("0", "false", "no")
 
     state_lock = threading.Lock()
     state: Dict[str, object] = {
@@ -125,6 +126,10 @@ def create_app(
     def index() -> str:
         return render_template("index.html")
 
+    @app.get("/healthz")
+    def healthz():
+        return jsonify({"status": "ok"})
+
     @app.get("/api/status")
     def api_status():
         model, _ = get_model_and_detector()
@@ -167,6 +172,7 @@ def create_app(
                 "explained_variance_pct": round(cum_var, 2) if cum_var is not None else None,
                 "dataset_type": model.metadata_.get("dataset_type", "unknown"),
                 "fit_scope": model.metadata_.get("fit_scope", "unknown"),
+                "allow_enroll": allow_enroll,
                 "summary": summary,
                 "plots": plots,
             }
@@ -287,6 +293,19 @@ def create_app(
 
     @app.post("/api/enroll")
     def api_enroll():
+        if not allow_enroll:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "Public enrollment is disabled on this demo for privacy. "
+                            "Clone and run the app locally to enroll your own face."
+                        )
+                    }
+                ),
+                403,
+            )
+
         model, detector = get_model_and_detector()
         if model is None or detector is None:
             return jsonify({"error": "Model not trained yet. Run train.py first."}), 503

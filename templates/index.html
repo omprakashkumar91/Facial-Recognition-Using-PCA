@@ -130,6 +130,9 @@
     <section id="tab-enroll" class="panel">
       <div class="card max-narrow">
         <h2>Enroll a New Person</h2>
+        <div id="enroll-disabled-banner" class="banner banner-info hidden">
+          Public enrollment is disabled on this live demo to protect visitor privacy. Run the project locally (<code>python app.py</code>) to enroll your own face.
+        </div>
         <p class="hint">
           Add 2–5 clear photos (different slight angles or expressions) to project a new identity into the existing Eigenface gallery without full retraining.
         </p>
@@ -487,6 +490,9 @@
         pill.textContent = `Ready · ${data.n_subjects} Subjects · k=${data.n_components}`;
         pill.className = "pill pill-success";
         $("demo-banner").classList.toggle("hidden", data.dataset_type !== "synthetic_demo");
+        const enrollDisabled = data.allow_enroll === false;
+        $("enroll-disabled-banner").classList.toggle("hidden", !enrollDisabled);
+        $("btn-enroll").disabled = enrollDisabled;
         renderKPIs(data);
         renderPlots(data.plots || []);
       } catch (err) {
