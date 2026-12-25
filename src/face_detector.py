@@ -37,13 +37,29 @@ class FaceDetector:
         self.margin = margin
         self.min_size = min_size
 
-        cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-        self.cascade = cv2.CascadeClassifier(str(cascade_path))
-        if self.cascade.empty():
-            raise RuntimeError(f"Failed to load Haar cascade from '{cascade_path}'.")
+        self.cascade = None
+        if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") and hasattr(cv2.data, "haarcascades"):
+            cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+            if cascade_path.is_file():
+                clf = cv2.CascadeClassifier(str(cascade_path))
+                if not clf.empty():
+                    self.cascade = clf
+        if self.cascade is None:
+            print(
+                "[WARNING] OpenCV Haar Cascade face detector is unavailable in this OpenCV build "
+                f"(cv2 {getattr(cv2, '__version__', 'unknown')}). Falling back to full-image resize. "
+                "Install OpenCV 4.x (`pip install \"opencv-python<5\"`) to enable automatic face cropping."
+            )
+
+    @property
+    def is_available(self) -> bool:
+        """Return True when the Haar Cascade classifier is loaded."""
+        return self.cascade is not None
 
     def detect_faces(self, gray: np.ndarray) -> List[Tuple[int, int, int, int]]:
         """Return detected face bounding boxes ``[(x, y, w, h), ...]`` sorted largest first."""
+        if self.cascade is None:
+            return []
         faces = self.cascade.detectMultiScale(
             gray,
             scaleFactor=1.1,
